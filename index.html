@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Pastel Invaders</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  background: #06040f;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 100vh;
+  overflow: hidden;
+}
+canvas {
+  display: block;
+  border: 1px solid rgba(200,170,230,0.18);
+  box-shadow: 0 0 60px rgba(160,140,200,0.12), 0 0 120px rgba(140,160,200,0.07);
+}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+const C = document.getElementById('c');
+const ctx = C.getContext('2d');
+C.width = 600; C.height = 720;
+
+// ── Pastel palette ────────────────────────────────────────
+const P = {
+  bgA: '#06040f', bgB: '#100818',
+  star: '#f0eaff',
+  uiText: '#cfc4e8', uiDim: 'rgba(180,160,220,0.32)',
+  player: '#9dd4ea', playerGlow: '#c0e8f8',
+  pBullet: '#f0e6d3', eBullet: '#f0aacc',
+  shield: '#9de8c8', shieldGlow: '#b8f5df',
+  ufo: '#f5aad8', ufoGlow: '#ffd0ee',
+  alien:  ['#f0b0c8','#f5c8a0','#9de8c8','#9dccee','#c8aaee'],
+  glow:   ['#f8c8dc','#ffddb8','#b8f5df','#b8dcf8','#dcc0f8'],
+};
+
+// ── Stars & nebulae ───────────────────────────────────────
+const STARS = Array.from({length:110}, () => ({
+  x: Math.random()*C.width, y: Math.random()*C.height,
+  r: Math.random()*1.3+0.2, a: Math.random()*0.4+0.1,
+  ph: Math.random()*Math.PI*2, sp: Math.random()*0.013+0.003,
+}));
+const NEBS = Array.from({length:6}, () => ({
+  x: Math.random()*C.width, y: Math.random()*C.height*0.65,
+  rx: 60+Math.random()*120, ry: 35+Math.random()*70,
+  c: P.alien[Math.floor(Math.random()*5)],
+  a: 0.007+Math.random()*0.02,
+}));
+
+// ── Pixel art ─────────────────────────────────────────────
+const PX = 3;
+
+function drawArt(art, cx, cy, color, scale, glowColor) {
+  scale = scale || PX;
+  const rows = art.length, cols = art[0].length;
+  const ox = (cols * scale) >> 1, oy = (rows * scale) >> 1;
+  ctx.save();
+  if (glowColor) { ctx.shadowColor = glowColor; ctx.shadowBlur = 10; }
+  ctx.fillStyle = color;
+  for (let r = 0; r < rows; r++)
+    for (let c = 0; c < cols; c++)
+      if (art[r][c]) ctx.fillRect(cx-ox+c*scale, cy-oy+r*scale, scale, scale);
+  ctx.restore();
+}
+
+// Alien sprites [type][frame][row][col]
+const ARTS = [
+  // type 0 — top row — octopus
+  [
+    [[0,0,1,0,0,0,1,0,0],[0,0,0,1,0,1,0,0,0],[0,0,1,1,1,1,1,0,0],
+     [0,1,1,0,1,0,1,1,0],[1,1,1,1,1,1,1,1,1],[1,0,1,1,1,1,1,0,1],
+     [1,0,1,0,0,0,1,0,1],[0,0,0,1,1,1,0,0,0]],
+    [[0,0,1,0,0,0,1,0,0],[1,0,0,1,0,1,0,0,1],[1,0,1,1,1,1,1,0,1],
+     [1,1,1,0,1,0,1,1,1],[0,1,1,1,1,1,1,1,0],[0,0,1,1,1,1,1,0,0],
+     [0,0,1,0,0,0,1,0,0],[0,1,0,0,0,0,0,1,0]],
+  ],
+  // type 1 — middle rows — crab
+  [
+    [[0,0,0,1,1,0,0,0,0],[0,0,1,1,1,1,0,0,0],[0,1,1,1,1,1,1,0,0],
+     [1,1,0,1,1,0,1,1,0],[1,1,1,1,1,1,1,1,0],[0,1,1,0,0,1,1,0,0],
+     [1,0,0,0,0,0,0,1,0],[0,1,0,0,0,0,1,0,0]],
+    [[0,0,0,1,1,0,0,0,0],[0,0,1,1,1,1,0,0,0],[0,1,1,1,1,1,1,0,0],
+     [1,1,0,1,1,0,1,1,0],[1,1,1,1,1,1,1,1,0],[0,0,1,0,0,1,0,0,0],
+     [0,1,0,1,1,0,1,0,0],[1,0,1,0,0,1,0,1,0]],
+  ],
+  // type 2 — bottom rows — squid
+  [
+    [[0,1,0,0,0,0,0,1,0],[0,0,1,0,0,0,1,0,0],[0,1,1,1,1,1,1,1,0],
+     [1,1,0,1,1,1,0,1,1],[1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1],
+     [1,0,1,0,0,0,1,0,1],[0,0,1,0,0,0,1,0,0]],
+    [[0,1,0,0,0,0,0,1,0],[1,0,0,1,0,1,0,0,1],[1,1,1,1,1,1,1,1,1],
+     [1,1,0,1,1,1,0,1,1],[1,1,1,1,1,1,1,1,1],[0,1,0,1,0,1,0,1,0],
+     [0,0,1,0,0,0,1,0,0],[1,0,0,0,0,0,0,0,1]],
+  ],
+];
+
+const UFO_ART = [
+  [0,0,0,1,1,1,1,1,0,0,0],
+  [0,0,1,1,1,1,1,1,1,0,0],
+  [0,1,0,1,0,1,0,1,0,1,0],
+  [0,1,1,1,1,1,1,1,1,1,0],
+  [0,0,1,0,0,0,0,0,1,0,0],
+];
+
+const PLAYER_ART = [
+  [0,0,0,0,1,0,0,0,0],
+  [0,0,0,1,1,1,0,0,0],
+  [0,0,1,1,1,1,1,0,0],
+  [0,1,1,1,1,1,1,1,0],
+  [1,1,1,1,1,1,1,1,1],
+  [1,1,1,1,1,1,1,1,1],
+  [1,1,0,0,1,0,0,1,1],
+];
+
+// ── State ────────────────────────────────────────────────
+let gState = 'menu';
+let score = 0, hiScore = 0, lives = 3, tick = 0;
+
+const player = { x: C.width/2, y: C.height-68, cooldown: 0 };
+let pBullets = [], eBullets = [], aliens = [], shields = [], parts = [], popups = [];
+let alienDir = 1, aMoveT = 0, aMoveSpd = 55, aFrame = 0;
+let ufo = null, ufoT = 800 + (Math.random()*600|0);
+
+// ── Input ────────────────────────────────────────────────
+const K = {};
+addEventListener('keydown', e => {
+  K[e.code] = true;
+  if (e.code === 'Space') { e.preventDefault(); if (gState !== 'playing') startGame(); }
+});
+addEventListener('keyup', e => { K[e.code] = false; });
+C.addEventListener('click', () => { if (gState !== 'playing') startGame(); });
+
+// ── Init helpers ─────────────────────────────────────────
+function initAliens() {
+  aliens = [];
+  const types   = [0,1,1,2,2];
+  const pts     = [30,20,20,10,10];
+  for (let r = 0; r < 5; r++)
+    for (let c = 0; c < 11; c++)
+      aliens.push({ x:58+c*48, y:82+r*44, alive:true, row:r, type:types[r], frame:0, pts:pts[r] });
+}
+
+function initShields() {
+  shields = [];
+  // 4 bunkers, perfectly symmetric on 600px canvas
+  const bxs = [72, 204, 336, 468];
+  const shape = [
+    [1,1,1,1,1,1],
+    [1,1,1,1,1,1],
+    [1,1,0,0,1,1],
+    [1,0,0,0,0,1],
+  ];
+  for (const bx of bxs)
+    for (let r = 0; r < shape.length; r++)
+      for (let c = 0; c < shape[r].length; c++)
+        if (shape[r][c])
+          shields.push({ x:bx+c*10, y:C.height-144+r*10, w:10, h:10, hp:4 });
+}
+
+function startGame() {
+  score = 0; lives = 3;
+  player.x = C.width/2; player.cooldown = 0;
+  pBullets=[]; eBullets=[]; parts=[]; popups=[];
+  alienDir=1; aMoveT=0; aMoveSpd=55; aFrame=0;
+  ufo=null; ufoT=800+(Math.random()*600|0);
+  initAliens(); initShields();
+  gState = 'playing';
+}
+
+// ── Particles & popups ────────────────────────────────────
+function burst(x, y, color, n) {
+  n = n || 10;
+  for (let i = 0; i < n; i++) {
+    const a = Math.PI*2*i/n + (Math.random()-.5)*.7;
+    const s = 1 + Math.random()*2.5;
+    parts.push({ x, y, vx:Math.cos(a)*s, vy:Math.sin(a)*s,
+                 life:1, decay:0.02+Math.random()*.02, sz:1.5+Math.random()*3, c:color });
+  }
+}
+
+function popup(x, y, text, color) {
+  popups.push({ x, y, text, color, life:1, vy:-0.7 });
+}
+
+// ── Update ────────────────────────────────────────────────
+function update() {
+  tick++;
+  for (const s of STARS) s.ph += s.sp;
+  if (gState !== 'playing') return;
+
+  // Player movement
+  if ((K.ArrowLeft||K.KeyA) && player.x > 28) player.x -= 5;
+  if ((K.ArrowRight||K.KeyD) && player.x < C.width-28) player.x += 5;
+  if (player.cooldown > 0) player.cooldown--;
+  if ((K.Space||K.ArrowUp||K.KeyW) && player.cooldown === 0) {
+    pBullets.push({ x:player.x, y:player.y-22 });
+    player.cooldown = 14;
+  }
+
+  // Move bullets
+  pBullets = pBullets.filter(b => { b.y -= 9; return b.y > -10; });
+  eBullets = eBullets.filter(b => { b.y += b.sp; return b.y < C.height+10; });
+
+  // Alien step
+  const alive = aliens.filter(a => a.alive);
+  if (!alive.length) { gState='win'; hiScore=Math.max(hiScore,score); return; }
+
+  aMoveT++;
+  if (aMoveT >= aMoveSpd) {
+    aMoveT = 0;
+    aFrame ^= 1;
+    for (const a of alive) a.frame = aFrame;
+
+    const hitR = alive.some(a => alienDir > 0 && a.x+18 >= C.width-12);
+    const hitL = alive.some(a => alienDir < 0 && a.x-18 <= 12);
+
+    if (hitR || hitL) {
+      alienDir *= -1;
+      for (const a of alive) a.y += 16;
+    } else {
+      for (const a of alive) a.x += alienDir * 10;
+    }
+
+    aMoveSpd = Math.max(5, 55 - ((55-alive.length)*0.9|0));
+
+    // Random enemy shot
+    if (Math.random() < 0.28) {
+      const sh = alive[Math.random()*alive.length|0];
+      eBullets.push({ x:sh.x, y:sh.y+16, sp:2.2+Math.random()*1.6 });
+    }
+
+    // Aliens reach ground
+    if (alive.some(a => a.y > C.height-90)) {
+      gState='gameover'; hiScore=Math.max(hiScore,score);
+    }
+  }
+
+  // UFO
+  ufoT--;
+  if (ufoT <= 0 && !ufo) {
+    const fromLeft = Math.random() < .5;
+    ufo = { x:fromLeft?-40:C.width+40, y:50, dir:fromLeft?1:-1, pts:(Math.random()*4+1|0)*50 };
+    ufoT = 900+(Math.random()*700|0);
+  }
+  if (ufo) {
+    ufo.x += ufo.dir * 1.7;
+    if (ufo.x < -70 || ufo.x > C.width+70) ufo = null;
+  }
+
+  // pBullets vs aliens
+  for (const b of pBullets) {
+    for (const a of alive) {
+      if (Math.abs(b.x-a.x)<18 && Math.abs(b.y-a.y)<14) {
+        a.alive=false; b.y=-999;
+        score += a.pts;
+        burst(a.x, a.y, P.alien[a.row]);
+        popup(a.x, a.y-10, '+'+a.pts, P.alien[a.row]);
+      }
+    }
+    // pBullets vs UFO
+    if (ufo && Math.abs(b.x-ufo.x)<26 && Math.abs(b.y-ufo.y)<14) {
+      score += ufo.pts;
+      burst(ufo.x, ufo.y, P.ufo, 16);
+      popup(ufo.x, ufo.y-10, '+'+ufo.pts, P.ufo);
+      ufo=null; b.y=-999;
+    }
+  }
+
+  // Bullets vs shields
+  for (const b of [...pBullets,...eBullets]) {
+    for (const s of shields) {
+      if (s.hp>0 && b.x>=s.x && b.x<=s.x+s.w && b.y>=s.y && b.y<=s.y+s.h) {
+        s.hp--; b.y=-999;
+      }
+    }
+  }
+
+  // eBullets vs player
+  for (const b of eBullets) {
+    if (Math.abs(b.x-player.x)<24 && b.y>=player.y-14 && b.y<=player.y+14) {
+      b.y=-999; lives--;
+      burst(player.x, player.y, P.player, 14);
+      if (lives<=0) { gState='gameover'; hiScore=Math.max(hiScore,score); }
+    }
+  }
+
+  // Particles
+  for (const p of parts) { p.x+=p.vx; p.y+=p.vy; p.vy+=0.04; p.life-=p.decay; }
+  parts = parts.filter(p => p.life>0);
+
+  // Score popups
+  for (const p of popups) { p.y+=p.vy; p.life-=0.025; }
+  popups = popups.filter(p => p.life>0);
+}
+
+// ── Draw helpers ──────────────────────────────────────────
+function drawBg() {
+  const g = ctx.createLinearGradient(0,0,0,C.height);
+  g.addColorStop(0, P.bgA); g.addColorStop(1, P.bgB);
+  ctx.fillStyle=g; ctx.fillRect(0,0,C.width,C.height);
+
+  for (const n of NEBS) {
+    ctx.save(); ctx.globalAlpha=n.a;
+    const rg = ctx.createRadialGradient(n.x,n.y,0,n.x,n.y,Math.max(n.rx,n.ry));
+    rg.addColorStop(0,n.c); rg.addColorStop(1,'transparent');
+    ctx.fillStyle=rg;
+    ctx.beginPath(); ctx.ellipse(n.x,n.y,n.rx,n.ry,0,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+
+  for (const s of STARS) {
+    const a = s.a*(0.5+0.5*Math.sin(s.ph));
+    ctx.save(); ctx.globalAlpha=a; ctx.fillStyle=P.star;
+    ctx.beginPath(); ctx.arc(s.x,s.y,s.r,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+}
+
+function drawHUD() {
+  ctx.fillStyle=P.uiText; ctx.font='14px "Courier New",monospace';
+  ctx.textAlign='left';   ctx.fillText('SCORE  '+String(score).padStart(5,'0'), 12, 26);
+  ctx.textAlign='center'; ctx.fillText('HI     '+String(hiScore).padStart(5,'0'), C.width/2, 26);
+  ctx.textAlign='right';  ctx.fillText('LIVES', C.width-72, 26);
+
+  for (let i=0;i<lives;i++) {
+    ctx.save();
+    ctx.fillStyle=P.player; ctx.shadowColor=P.playerGlow; ctx.shadowBlur=5;
+    const tx=C.width-64+i*20, ty=17;
+    ctx.fillRect(tx+3,ty, 6,2);
+    ctx.fillRect(tx,   ty+2, 12,4);
+    ctx.restore();
+  }
+
+  ctx.fillStyle=P.uiDim;
+  ctx.fillRect(0, 36, C.width, 1);
+  ctx.fillRect(0, C.height-52, C.width, 1);
+}
+
+function drawGame() {
+  // Shields
+  for (const s of shields) {
+    if (s.hp<=0) continue;
+    ctx.save(); ctx.globalAlpha=s.hp/4;
+    ctx.fillStyle=P.shield; ctx.shadowColor=P.shieldGlow; ctx.shadowBlur=5;
+    ctx.fillRect(s.x,s.y,s.w,s.h); ctx.restore();
+  }
+
+  // Aliens
+  for (const a of aliens) {
+    if (!a.alive) continue;
+    drawArt(ARTS[a.type][a.frame], a.x, a.y, P.alien[a.row], PX, P.glow[a.row]);
+  }
+
+  // UFO
+  if (ufo) drawArt(UFO_ART, ufo.x, ufo.y, P.ufo, PX, P.ufoGlow);
+
+  // Player
+  if (lives>0) drawArt(PLAYER_ART, player.x, player.y, P.player, PX, P.playerGlow);
+
+  // Player bullets
+  for (const b of pBullets) {
+    ctx.save(); ctx.fillStyle=P.pBullet; ctx.shadowColor=P.pBullet; ctx.shadowBlur=8;
+    ctx.fillRect(b.x-2,b.y-10,4,18); ctx.restore();
+  }
+
+  // Enemy bullets — animated zigzag
+  for (const b of eBullets) {
+    ctx.save(); ctx.fillStyle=P.eBullet; ctx.shadowColor=P.eBullet; ctx.shadowBlur=6;
+    const z=Math.sin(tick*.25)*3;
+    ctx.fillRect(b.x-1.5+z, b.y,    3,5);
+    ctx.fillRect(b.x-1.5-z, b.y+5,  3,5);
+    ctx.fillRect(b.x-1.5+z, b.y+10, 3,5);
+    ctx.restore();
+  }
+
+  // Particles
+  for (const p of parts) {
+    ctx.save(); ctx.globalAlpha=p.life;
+    ctx.fillStyle=p.c; ctx.shadowColor=p.c; ctx.shadowBlur=6;
+    ctx.beginPath(); ctx.arc(p.x,p.y,p.sz*p.life,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+
+  // Score popups
+  ctx.font='bold 13px "Courier New",monospace';
+  for (const p of popups) {
+    ctx.save(); ctx.globalAlpha=p.life;
+    ctx.fillStyle=p.color; ctx.shadowColor=p.color; ctx.shadowBlur=6;
+    ctx.textAlign='center'; ctx.fillText(p.text, p.x, p.y);
+    ctx.restore();
+  }
+}
+
+function drawMenu() {
+  // Animated alien parade
+  const mf = (tick/28|0)%2;
+  for (let i=0;i<9;i++)
+    drawArt(ARTS[i%3][mf], 42+i*58, C.height/2-152, P.alien[i%5], PX, P.glow[i%5]);
+
+  ctx.save(); ctx.textAlign='center';
+
+  // Title
+  ctx.font='bold 50px "Courier New",monospace';
+  ctx.fillStyle=P.alien[4]; ctx.shadowColor=P.alien[4]; ctx.shadowBlur=22;
+  ctx.fillText('PASTEL', C.width/2, C.height/2-52);
+  ctx.fillStyle=P.alien[0]; ctx.shadowColor=P.alien[0]; ctx.shadowBlur=22;
+  ctx.fillText('INVADERS', C.width/2, C.height/2+10);
+
+  ctx.shadowBlur=0;
+  ctx.fillStyle=P.uiText; ctx.font='13px "Courier New",monospace';
+  ctx.fillText('~ a calm retro experience ~', C.width/2, C.height/2+48);
+
+  ctx.fillStyle=P.uiDim; ctx.font='12px "Courier New",monospace';
+  ctx.fillText('ARROWS / WASD to move  ·  SPACE to shoot', C.width/2, C.height/2+82);
+
+  if ((tick/28|0)%2===0) {
+    ctx.fillStyle=P.alien[2]; ctx.shadowColor=P.alien[2]; ctx.shadowBlur=8;
+    ctx.font='bold 14px "Courier New",monospace';
+    ctx.fillText('— PRESS SPACE OR CLICK TO START —', C.width/2, C.height/2+128);
+  }
+
+  // Score chart
+  const cy = C.height/2+192;
+  ctx.shadowBlur=0; ctx.fillStyle=P.uiDim; ctx.font='11px "Courier New",monospace';
+  drawArt(UFO_ART,    C.width/2-150, cy,    P.ufo,      2);
+  ctx.fillText('= ???',  C.width/2-120, cy+5);
+  drawArt(ARTS[0][0], C.width/2-60,  cy,    P.alien[0], 2);
+  ctx.fillText('= 30',   C.width/2-32,  cy+5);
+  drawArt(ARTS[1][0], C.width/2+20,  cy,    P.alien[2], 2);
+  ctx.fillText('= 20',   C.width/2+48,  cy+5);
+  drawArt(ARTS[2][0], C.width/2+100, cy,    P.alien[3], 2);
+  ctx.fillText('= 10',   C.width/2+128, cy+5);
+
+  ctx.restore();
+}
+
+function drawOverlay(title, color, hint) {
+  ctx.save();
+  ctx.fillStyle='rgba(6,4,15,0.82)';
+  ctx.fillRect(65, C.height/2-110, C.width-130, 235);
+  ctx.strokeStyle='rgba(200,170,230,0.18)';
+  ctx.lineWidth=1;
+  ctx.strokeRect(65, C.height/2-110, C.width-130, 235);
+
+  ctx.textAlign='center';
+  ctx.fillStyle=color; ctx.shadowColor=color; ctx.shadowBlur=22;
+  ctx.font='bold 44px "Courier New",monospace';
+  ctx.fillText(title, C.width/2, C.height/2-28);
+
+  ctx.shadowBlur=0;
+  ctx.fillStyle=P.uiText; ctx.font='18px "Courier New",monospace';
+  ctx.fillText('SCORE  '+score, C.width/2, C.height/2+22);
+
+  if ((tick/28|0)%2===0 && hint) {
+    ctx.fillStyle=P.alien[2]; ctx.shadowColor=P.alien[2]; ctx.shadowBlur=6;
+    ctx.font='12px "Courier New",monospace';
+    ctx.fillText(hint, C.width/2, C.height/2+72);
+  }
+  ctx.restore();
+}
+
+// ── Main loop ─────────────────────────────────────────────
+function loop() {
+  update();
+  drawBg();
+  if (gState === 'menu') {
+    drawMenu();
+  } else {
+    drawGame();
+    drawHUD();
+    if (gState==='gameover') drawOverlay('GAME OVER', P.alien[0], 'PRESS SPACE OR CLICK TO RETRY');
+    if (gState==='win')      drawOverlay('YOU WIN!',  P.alien[2], 'PRESS SPACE OR CLICK TO PLAY AGAIN');
+  }
+  requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>
